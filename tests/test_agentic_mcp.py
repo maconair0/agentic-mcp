@@ -243,6 +243,19 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("Sent, approved by root", done["answer"])
         self.assertIn("w", self.box.services)
 
+    def test_5b_a_change_the_model_chose_is_only_shown_even_with_confirm(self):
+        text = "please wire sw1 to sw2 for them name=m a_end=sw1 z_end=sw2 vlan=9 over metro"
+        self.assertIsNone(agent.by_rule(text, {"metro": {"label": "Metro"}}))
+        answers = [{"action": "provision"}]
+        real = agent._say
+        self.addCleanup(setattr, agent, "_say", real)
+        agent._say = lambda prompt, timeout: answers[0]
+        got = self.desk.ask(text, confirm=True, approved_by="root")
+        self.assertTrue(got["understood"]["by"].startswith("model"), got["understood"])
+        self.assertEqual(got["understood"]["action"], "provision")
+        self.assertIn("a change the model chose is only shown", got["answer"])
+        self.assertNotIn("m", self.box.services)
+
     def test_6_it_says_what_it_holds_for_whoever_draws_the_picture(self):
         t = self.desk.topology()
         self.assertEqual(t["agent"]["name"], "Agentic MCP")
