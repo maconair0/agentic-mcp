@@ -302,69 +302,149 @@ class ServiceTests(unittest.TestCase):
 
 
 class ModelApiTests(unittest.TestCase):
-    """The same question to each API the model can be served by, with the API answered here."""
+    """The same question to each API a model can be served by (models.py), with the API answered here."""
 
     def setUp(self):
-        from agentic_mcp import model
-        self.model = model
-        for name in ("API", "URL", "KEY_ENV"):
-            self.addCleanup(setattr, model, name, getattr(model, name))
+        from agentic_mcp import models
+        self.models = models
         self.sent = []
-        real = model.requests.post
-        self.addCleanup(setattr, model.requests, "post", real)
+        real = models.requests.post
+        self.addCleanup(setattr, models.requests, "post", real)
 
         def post(url, json=None, headers=None, timeout=None):
-            self.sent.append({"url": url, "json": json, "headers": headers or {}})
+            self.sent.append({"url": url, "json": json, "headers": headers or {}, "timeout": timeout})
             reply = self.replies.pop(0)
             r = mock.Mock(status_code=reply[0])
             r.json.return_value = reply[1]
             r.raise_for_status = (lambda: None) if reply[0] < 400 else mock.Mock(side_effect=RuntimeError(reply[0]))
             return r
-        model.requests.post = post
-
-    def use(self, api, url, key_env=""):
-        self.model.API, self.model.URL, self.model.KEY_ENV = api, url, key_env
+        models.requests.post = post
 
     def test_ollama_is_asked_for_json_on_its_own_api(self):
-        self.use("ollama", "http://gpu-box:11434")
+        m = self.models.Ollama("qwen", url="http://gpu-box:11434", num_ctx=2048, max_tokens=40)
         self.replies = [(200, {"message": {"content": '{"action": "read_devices"}'}})]
-        self.assertEqual(self.model.chat_json("q", "qwen", max_tokens=40)["action"], "read_devices")
+        self.assertEqual(m.chat_json("q")["action"], "read_devices")
         self.assertEqual(self.sent[0]["url"], "http://gpu-box:11434/api/chat")
         self.assertEqual(self.sent[0]["json"]["options"]["num_predict"], 40)
+        self.assertEqual(self.sent[0]["json"]["options"]["num_ctx"], 2048)
+        self.assertNotIn("num_gpu", self.sent[0]["json"]["options"])
+
+    def test_an_ollama_model_kept_on_the_cpu_says_so(self):
+        m = self.models.Ollama("qwen", url="http://x:11434", gpu=False)
+        self.replies = [(200, {"message": {"content": "{}"}})]
+        m.chat_json("q")
+        self.assertEqual(self.sent[0]["json"]["options"]["num_gpu"], 0)
+        self.assertEqual(m.info()["on"], "cpu")
 
     def test_an_openai_compatible_server_gets_the_key_from_the_named_setting(self):
-        self.use("openai", "http://localhost:8000/v1", "TEST_MODEL_KEY")
+        m = self.models.OpenAI("llama", url="http://localhost:8000/v1", key_env="TEST_MODEL_KEY")
         self.replies = [(200, {"choices": [{"message": {"content": '```json\n{"controller": "core"}\n```'}}]})]
         with mock.patch.dict(os.environ, {"TEST_MODEL_KEY": "k-123"}):
-            self.assertEqual(self.model.chat_json("q", "llama")["controller"], "core")
+            self.assertEqual(m.chat_json("q")["controller"], "core")
         self.assertEqual(self.sent[0]["url"], "http://localhost:8000/v1/chat/completions")
         self.assertEqual(self.sent[0]["headers"]["Authorization"], "Bearer k-123")
         self.assertEqual(self.sent[0]["json"]["response_format"], {"type": "json_object"})
 
     def test_a_server_without_json_mode_is_asked_again_in_plain_text(self):
-        self.use("openai", "http://localhost:1234/v1")
+        m = self.models.OpenAI("local", url="http://localhost:1234/v1", key_env="TEST_MODEL_KEY_UNSET")
         self.replies = [(400, {}), (200, {"choices": [{"message": {"content": 'Sure: {"action": "health"}'}}]})]
-        self.assertEqual(self.model.chat_json("q", "local")["action"], "health")
+        self.assertEqual(m.chat_json("q")["action"], "health")
         self.assertNotIn("response_format", self.sent[1]["json"])
         self.assertNotIn("Authorization", self.sent[1]["headers"])
 
     def test_anthropic_gets_its_own_headers(self):
-        self.use("anthropic", "https://api.anthropic.com", "TEST_MODEL_KEY")
+        m = self.models.Anthropic("claude", key_env="TEST_MODEL_KEY")
         self.replies = [(200, {"content": [{"type": "text", "text": '{"action": "read_links"}'}]})]
         with mock.patch.dict(os.environ, {"TEST_MODEL_KEY": "k-456"}):
-            self.assertEqual(self.model.chat_json("q", "claude")["action"], "read_links")
+            self.assertEqual(m.chat_json("q")["action"], "read_links")
         self.assertEqual(self.sent[0]["url"], "https://api.anthropic.com/v1/messages")
         self.assertEqual(self.sent[0]["headers"]["x-api-key"], "k-456")
 
     def test_no_key_and_no_model_are_said_not_guessed(self):
-        self.use("anthropic", "https://api.anthropic.com", "TEST_MODEL_KEY_UNSET")
         with self.assertRaises(RuntimeError):
-            self.model.chat_json("q", "claude")
+            self.models.Anthropic("claude", key_env="TEST_MODEL_KEY_UNSET").chat_json("q")
         with self.assertRaises(RuntimeError):
-            self.model.chat_json("q", "")
+            self.models.Ollama("").chat_json("q")
         self.assertEqual(self.sent, [])
-        self.assertIn("NOT set", self.model.info("claude")["key"])
-        self.assertNotIn("k-", json.dumps(self.model.info("claude")))
+        info = self.models.Anthropic("claude", key_env="TEST_MODEL_KEY_UNSET").info()
+        self.assertIn("NOT set", info["key"])
+        with mock.patch.dict(os.environ, {"TEST_MODEL_KEY": "k-789"}):
+            self.assertNotIn("k-789", json.dumps(self.models.Anthropic("c", key_env="TEST_MODEL_KEY").info()))
+
+
+class ModelSettingsTests(unittest.TestCase):
+    """Which model each role runs on: models.py's lines, or the environment."""
+
+    CLEAR = {k: "" for k in ("AGENTIC_MCP_MODEL_API", "AGENTIC_MCP_MODEL", "AGENTIC_MCP_DRAFT_MODEL",
+                             "AGENTIC_MCP_MODEL_URL", "AGENTIC_MCP_MODEL_KEY_ENV", "AGENTIC_MCP_MODEL_GPU",
+                             "CONNECTOR_MODEL", "CENTRAL_MODEL")}
+
+    def env(self, **kw):
+        patch = mock.patch.dict(os.environ, {**self.CLEAR, **kw})
+        patch.start()
+        self.addCleanup(patch.stop)
+        from agentic_mcp import models
+        return models
+
+    def test_with_no_setting_each_role_is_the_files_own_line(self):
+        models = self.env()
+        self.assertIs(models.get("model"), models.model)
+        self.assertIs(models.get("draft_model"), models.draft_model)
+        self.assertEqual(set(models.describe()), {"model", "draft_model"})
+
+    def test_a_setting_names_another_model_on_the_same_api(self):
+        models = self.env(AGENTIC_MCP_MODEL="qwen2.5:7b", AGENTIC_MCP_MODEL_GPU="0")
+        got = models.get("model")
+        self.assertEqual((got.api, got.name, got.gpu, got.max_tokens), ("ollama", "qwen2.5:7b", False, 40))
+        self.assertEqual(models.get("draft_model").name, "qwen2.5:7b")
+        self.assertEqual(models.get("draft_model").num_ctx, 8192)
+
+    def test_the_draft_model_may_be_named_apart(self):
+        models = self.env(AGENTIC_MCP_DRAFT_MODEL="qwen3:30b")
+        self.assertEqual(models.get("draft_model").name, "qwen3:30b")
+        self.assertIs(models.get("model"), models.model)
+
+    def test_another_api_is_never_asked_for_a_guessed_model(self):
+        models = self.env(AGENTIC_MCP_MODEL_API="anthropic")
+        got = models.get("model")
+        self.assertEqual((got.api, got.name, got.url), ("anthropic", "", "https://api.anthropic.com"))
+        with self.assertRaises(RuntimeError):
+            got.chat_json("q")
+
+    def test_an_api_and_its_address_and_key_setting(self):
+        models = self.env(AGENTIC_MCP_MODEL_API="openai", AGENTIC_MCP_MODEL="llama",
+                          AGENTIC_MCP_MODEL_URL="http://localhost:8000/v1", AGENTIC_MCP_MODEL_KEY_ENV="MY_KEY")
+        got = models.get("model")
+        self.assertEqual((got.api, got.name, got.url, got.key_env), ("openai", "llama", "http://localhost:8000/v1", "MY_KEY"))
+
+    def test_an_unknown_api_or_role_is_said(self):
+        models = self.env(AGENTIC_MCP_MODEL_API="cohere")
+        with self.assertRaises(ValueError):
+            models.get("model")
+        with self.assertRaises(ValueError):
+            models.get("planner")
+
+    def test_the_agent_and_the_advisor_ask_the_model_of_their_role(self):
+        models = self.env()
+        from agentic_mcp import advisor
+        asked = []
+        with mock.patch.object(models.Ollama, "chat_json", lambda self, prompt, timeout=None, max_tokens=None:
+                               asked.append(self.num_ctx) or {"action": "read_devices", "controller": "core"}):
+            agent.by_model("what boxes are there on the core", KNOWN)
+            advisor.ask("draft")
+        self.assertEqual(asked, [2048, 8192])
+
+
+class ModelsAreImportedOnlyWhenAskedTests(unittest.TestCase):
+    def test_loading_controllers_and_serving_imports_no_model(self):
+        import subprocess
+        import sys
+        code = ("import sys; import agentic_mcp.desk, agentic_mcp.service, agentic_mcp.agent, agentic_mcp.advisor; "
+                "from agentic_mcp import agent; "
+                "agent.understand('list the devices on core', {'core': {'label': 'core'}}); "
+                "print('agentic_mcp.models' in sys.modules)")
+        got = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(got.stdout.strip().splitlines()[-1], "False", got.stderr[-2000:])
 
 
 if __name__ == "__main__":

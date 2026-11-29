@@ -17,22 +17,20 @@ when that person asks for it. Nothing at onboarding waits for a model.
 from __future__ import annotations
 
 import json
-import os
-from typing import Any, Dict, Iterable, List
-
-from . import model as _model
-
-HOST = _model.URL
-# Drafting a body is harder than choosing a verb: a larger model may be named
-# for it, and without one the agentic MCP's own small model is asked.
-MODEL = (os.getenv("AGENTIC_MCP_DRAFT_MODEL") or os.getenv("CONNECTOR_MODEL") or os.getenv("CENTRAL_MODEL")
-         or os.getenv("AGENTIC_MCP_MODEL") or _model.default_model())
+from typing import Any, Dict, Iterable, List, Optional
 
 
-def ask(prompt: str, timeout: float = 240.0) -> Any:
+def _model():
+    # Drafting a body is harder than choosing a verb: models.py may name a larger
+    # model for it (draft_model). Imported here, when a draft is asked for.
+    from . import models
+    return models.get("draft_model")
+
+
+def ask(prompt: str, timeout: Optional[float] = None) -> Any:
     """The model's answer as JSON, or None when it gave none that parses."""
     try:
-        return _model.chat_json(prompt, MODEL, timeout, ollama_options={"num_ctx": 8192})
+        return _model().chat_json(prompt, timeout)
     except Exception:  # noqa: BLE001 - no model is a normal state here
         return None
 
@@ -51,7 +49,7 @@ def draft_template(operation: Dict[str, Any], arguments: Iterable[str]) -> Dict[
     if not isinstance(got, dict) or not isinstance(got.get("template"), dict):
         return {"ok": False, "error": "the model gave no usable draft"}
     return {"ok": True, "template": got["template"], "unsure_about": got.get("unsure_about") or [],
-            "by": f"model {MODEL}"}
+            "by": f"model {_model().name}"}
 
 
 def reads_among(operations: List[Dict[str, Any]]) -> List[str]:

@@ -429,7 +429,9 @@ everything else works; only loosely worded requests go unanswered. The same
 model, or `AGENTIC_MCP_DRAFT_MODEL`, drafts manifests at onboarding; a person
 confirms every draft.
 
-Another API is a setting (`agentic_mcp/model.py`):
+Which model is set in one file, `agentic_mcp/models.py`, laid out like CANAH's: an
+active line for each role (`model` reads requests, `draft_model` drafts at onboarding), and
+commented sections for each provider to swap in. The same can be chosen without editing it:
 
 | `AGENTIC_MCP_MODEL_API` | Serves it | `AGENTIC_MCP_MODEL_URL` default | Key |
 |---|---|---|---|
@@ -589,7 +591,8 @@ agentic_mcp/
   desk.py                every controller's seat
   agent.py               requests in words
   advisor.py             drafts at onboarding, for a person to confirm
-  model.py               the one place a language model is called: Ollama, OpenAI-compatible, Anthropic
+  models.py              the models, and the one place one is called: Ollama, OpenAI-compatible,
+                         Anthropic; imported only where a model is asked
   service.py             HTTP and MCP (streamable HTTP and SSE)
   client.py              the service, from another Python process
 manifests/example/       an example manifest and a template
