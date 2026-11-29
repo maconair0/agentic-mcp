@@ -430,7 +430,7 @@ class ModelSettingsTests(unittest.TestCase):
         asked = []
         with mock.patch.object(models.Ollama, "chat_json", lambda self, prompt, timeout=None, max_tokens=None:
                                asked.append(self.num_ctx) or {"action": "read_devices", "controller": "core"}):
-            agent.by_model("what boxes are there on the core", KNOWN)
+            agent.by_model(f"what boxes are there on {next(iter(KNOWN))}", KNOWN)
             advisor.ask("draft")
         self.assertEqual(asked, [2048, 8192])
 
