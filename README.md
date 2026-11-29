@@ -412,8 +412,11 @@ from a browser, with the check before the apply.
 | `AGENTIC_MCP_PORT`, `AGENTIC_MCP_BIND` | where it listens (8400, 127.0.0.1) |
 | `AGENTIC_MCP_DATA` | its folder: manifests, onboarded controllers, queue, audit log (`agentic_mcp/data`) |
 | `AGENTIC_MCP_TOKEN` | when set, anything that is not a read of the service needs `Authorization: Bearer <token>`, and so does the MCP endpoint |
-| `AGENTIC_MCP_MODEL` | the model for requests in words |
-| `AGENTIC_MCP_MODEL_URL` | the Ollama that serves it; another machine works |
+| `AGENTIC_MCP_MODEL` | the model for requests in words (set in `agentic_mcp/models.py`; this overrides it) |
+| `AGENTIC_MCP_DRAFT_MODEL` | the model that drafts at onboarding (else the same) |
+| `AGENTIC_MCP_MODEL_API` | `ollama` (default), `openai` (and compatible servers) or `anthropic` |
+| `AGENTIC_MCP_MODEL_URL` | where it is served; another machine works |
+| `AGENTIC_MCP_MODEL_KEY_ENV` | the name of the setting holding the API key |
 | `AGENTIC_MCP_MODEL_GPU=0` | keep the model on the CPU |
 | `AGENTIC_MCP_TIMEOUT` | seconds to wait for a controller (10) |
 | `AGENTIC_MCP_CONNECTIONS` | connections kept to each controller (32) |

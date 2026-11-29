@@ -17,35 +17,21 @@ when that person asks for it. Nothing at onboarding waits for a model.
 from __future__ import annotations
 
 import json
-import os
-import re
-from typing import Any, Dict, Iterable, List
-
-import requests
-
-HOST = (os.getenv("AGENTIC_MCP_MODEL_URL") or os.getenv("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
-# Drafting a body is harder than choosing a verb: a larger model may be named
-# for it, and without one the agentic MCP's own small model is asked.
-MODEL = (os.getenv("AGENTIC_MCP_DRAFT_MODEL") or os.getenv("CONNECTOR_MODEL") or os.getenv("CENTRAL_MODEL")
-         or os.getenv("AGENTIC_MCP_MODEL") or "qwen2.5:3b-instruct-q4_K_M")
+from typing import Any, Dict, Iterable, List, Optional
 
 
-def ask(prompt: str, timeout: float = 240.0) -> Any:
+def _model():
+    # Drafting a body is harder than choosing a verb: models.py may name a larger
+    # model for it (draft_model). Imported here, when a draft is asked for.
+    from . import models
+    return models.get("draft_model")
+
+
+def ask(prompt: str, timeout: Optional[float] = None) -> Any:
     """The model's answer as JSON, or None when it gave none that parses."""
     try:
-        got = requests.post(f"{HOST}/api/chat", timeout=timeout, json={
-            "model": MODEL, "stream": False, "format": "json",
-            "options": {"temperature": 0, "num_ctx": 8192},
-            "messages": [{"role": "user", "content": prompt}]}).json()
-        text = got["message"]["content"]
+        return _model().chat_json(prompt, timeout)
     except Exception:  # noqa: BLE001 - no model is a normal state here
-        return None
-    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
-    # A placeholder left bare ("rate": $rate) is the commonest slip.
-    text = re.sub(r":\s*(\$\w+)", r': "\1"', text)
-    try:
-        return json.loads(text)
-    except ValueError:
         return None
 
 
@@ -63,7 +49,7 @@ def draft_template(operation: Dict[str, Any], arguments: Iterable[str]) -> Dict[
     if not isinstance(got, dict) or not isinstance(got.get("template"), dict):
         return {"ok": False, "error": "the model gave no usable draft"}
     return {"ok": True, "template": got["template"], "unsure_about": got.get("unsure_about") or [],
-            "by": f"model {MODEL}"}
+            "by": f"model {_model().name}"}
 
 
 def reads_among(operations: List[Dict[str, Any]]) -> List[str]:

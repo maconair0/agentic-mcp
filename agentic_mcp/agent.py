@@ -9,8 +9,8 @@ onboarded and from the verbs of the contract, as JSON. Whatever it answers is
 checked against those two lists before it is used, so a wrong answer is a
 request not understood and never a call nobody asked for.
 
-The model is small on purpose (AGENTIC_MCP_MODEL, served by Ollama at
-AGENTIC_MCP_MODEL_URL): it has to answer in about a second on a CPU, and
+The model is small on purpose (models.py: `model`, by default qwen2.5:3b on
+Ollama): it has to answer in about a second on a CPU, and
 choosing one of twenty is a task a small model does well. It never decides a
 write. A write asked for in words is answered with a dry run, and is sent only
 when the request says confirm and names who approved it.
@@ -18,20 +18,13 @@ when the request says confirm and names who approved it.
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-import requests
-
 from .session import rows as find_rows
 from .verbs import VERBS
 
-MODEL_URL = (os.getenv("AGENTIC_MCP_MODEL_URL") or os.getenv("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
-MODEL = os.getenv("AGENTIC_MCP_MODEL", "qwen2.5:3b-instruct-q4_K_M")
-# -1 lets Ollama use a GPU when there is one; 0 keeps the model on the CPU.
-MODEL_GPU_LAYERS = int(os.getenv("AGENTIC_MCP_MODEL_GPU", "-1"))
 OWN = ("controllers", "describe")
 
 # The words a request uses for each verb, most telling first. A verb's words
@@ -46,7 +39,8 @@ WORDS: List[Tuple[str, str]] = (
 
 
 def model_info() -> Dict[str, Any]:
-    return {"name": MODEL, "at": MODEL_URL, "on": "cpu" if MODEL_GPU_LAYERS == 0 else "gpu when there is one"}
+    from . import models
+    return models.get("model").info()
 
 
 def _plain(text: str) -> str:
@@ -114,12 +108,9 @@ EXAMPLES = tuple((q, verb) for verb, rule in VERBS.items() for q in rule.get("ex
 
 
 def _say(prompt: str, timeout: float) -> Any:
-    got = requests.post(f"{MODEL_URL}/api/chat", timeout=timeout, json={
-        "model": MODEL, "stream": False, "format": "json", "keep_alive": "30m",
-        "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 40,
-                    **({"num_gpu": 0} if MODEL_GPU_LAYERS == 0 else {})},
-        "messages": [{"role": "user", "content": prompt}]}).json()
-    return json.loads(got["message"]["content"])
+    # Imported here, when a model is asked: everything else in this file reads by rule.
+    from . import models
+    return models.get("model").chat_json(prompt, timeout)
 
 
 def by_model(text: str, known: Dict[str, Dict[str, str]], timeout: float = 60.0) -> Optional[Dict[str, Any]]:
@@ -162,7 +153,9 @@ def understand(text: str, known: Dict[str, Dict[str, str]]) -> Dict[str, Any]:
     got = by_rule(text, known)
     how = "rule"
     if got is None:
-        got, how = by_model(text, known), f"model {MODEL}"
+        got = by_model(text, known)
+        from . import models
+        how = f"model {models.get('model').name}"
     out = dict(got or {"controller": "", "action": "", "arguments": {}})
     out.update(by=how if got else "nobody", ms=round((time.time() - started) * 1000))
     return out
