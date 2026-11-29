@@ -13,7 +13,9 @@ The model is small on purpose (models.py: `model`, by default qwen2.5:3b on
 Ollama): it has to answer in about a second on a CPU, and
 choosing one of twenty is a task a small model does well. It never decides a
 write. A write asked for in words is answered with a dry run, and is sent only
-when the request says confirm and names who approved it.
+when the request says confirm, names who approved it, and was read by rule: a
+write the model chose is always a dry run, since a confirm given before seeing
+that dry run cannot have approved the model's choice.
 """
 from __future__ import annotations
 
@@ -187,6 +189,7 @@ def ask(desk: Any, text: str, confirm: bool = False, approved_by: str = "") -> D
                                 + str(kind.get("about") or "")).strip()[:200]}
     got = understand(text, known)
     action, controller, args = got["action"], got["controller"], got["arguments"]
+    read_by_rule = got.get("by") == "rule"
     out: Dict[str, Any] = {"understood": got, "ok": True}
     if not action:
         out.update(ok=False, answer="I could not tell what that asks of a controller. Name a controller and "
@@ -231,6 +234,11 @@ def ask(desk: Any, text: str, confirm: bool = False, approved_by: str = "") -> D
                         shown.append("  It cannot be sent: " + "; ".join(problems))
                     elif not dry.get("confirmed"):
                         shown.append("  Its mapping has not been confirmed, so it cannot be sent yet.")
+                    elif confirm and approved_by.strip() and not read_by_rule:
+                        shown.append(f"  Nothing was sent: the model chose {action.replace('_', ' ')} from the "
+                                     f"words, and a change the model chose is only shown. If this is the change "
+                                     f"meant, ask for it plainly (the action, the controller and name=value "
+                                     f"arguments) with confirm.")
                     elif confirm and approved_by.strip():
                         sent = desk.write(key, action, approved_by=approved_by, **args)
                         data[key] = sent
